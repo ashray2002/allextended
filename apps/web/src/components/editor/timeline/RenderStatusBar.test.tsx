@@ -24,6 +24,8 @@ vi.mock("../../../services/render-cache-service", () => ({
   renderCacheService: {
     stats: { mean: () => undefined },
     renderInToOut: (...args: unknown[]) => mocks.render(...args),
+    // AllExtended: the toolbar button renders only the parts that need it.
+    renderEffectsInToOut: (...args: unknown[]) => mocks.render(...args),
     cancelRender: () => mocks.cancel(),
     deleteRenderFiles: () => mocks.del(),
   },

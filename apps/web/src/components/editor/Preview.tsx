@@ -18,6 +18,7 @@ import { MotionTrackingOverlay } from "./preview/MotionTrackingOverlay";
 import { PlanarTrackOverlay } from "./preview/PlanarTrackOverlay";
 import { CornerPinOverlay } from "./preview/CornerPinOverlay";
 import { registerProgramFrameControl } from "./preview/program-frame-control";
+import { SmoothPlaybackBadge } from "./preview/SmoothPlaybackBadge";
 import React, {
   useRef,
   useEffect,
@@ -9032,6 +9033,7 @@ export const Preview: React.FC = () => {
             </div>
           )}
           <PreviewFrameStatus busy={previewFramePending} failed={previewFrameFailed} reason={previewFailureReason} onRetry={() => requestPausedFrame(useTimelineStore.getState().playheadPosition)} />
+          <SmoothPlaybackBadge />
 
           {showCompositionGrid && !cropMode ? (
             <div

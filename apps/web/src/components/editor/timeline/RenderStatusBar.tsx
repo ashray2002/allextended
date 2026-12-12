@@ -169,8 +169,11 @@ export const RenderCacheControls = React.memo(function RenderCacheControls() {
           variant="ghost"
           size="sm"
           aria-label={t("Render In to Out")}
-          title={hasRange ? t("Render In to Out (Enter)") : t("Render the whole sequence (Enter)")}
-          onClick={() => void renderCacheService.renderInToOut()}
+          title={hasRange ? t("Render the parts between In and Out that need it") : t("Render the parts that need it for smooth playback")}
+          // AllExtended: only the yellow and red parts (effects, text, transitions, retimes). Plain footage already
+          // plays smoothly from proxies, so rendering it too made a 7-minute edit take ~8x longer for no gain.
+          // The full render stays in Sequence > Render In to Out (Enter).
+          onClick={() => void renderCacheService.renderEffectsInToOut()}
         >
           <Clapperboard size={14} aria-hidden />
           {t("Render")}

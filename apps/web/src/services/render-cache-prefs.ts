@@ -23,7 +23,9 @@ function isDesktop(): boolean {
 
 export function defaultPrefs(): RenderCachePrefs {
   // The scratch disk has room for sequence-size frames; a browser profile's quota usually does not.
-  return { resolution: isDesktop() ? "full" : "1080p", webCapBytes: DEFAULT_WEB_CAP_BYTES, idleRender: isDesktop() };
+  // AllExtended: background rendering is on in the browser too, so effect-heavy parts get ready for smooth playback
+  // by themselves a few seconds after editing stops (it pauses for playback, scrubbing, exports, low memory and low battery).
+  return { resolution: isDesktop() ? "full" : "1080p", webCapBytes: DEFAULT_WEB_CAP_BYTES, idleRender: true };
 }
 
 const clampCap = (cap: number) => Math.min(MAX_WEB_CAP_BYTES, Math.max(MIN_WEB_CAP_BYTES, Math.round(cap)));
