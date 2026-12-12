@@ -17,13 +17,28 @@ describe("resolveWebCodecsExportLimits", () => {
     expect(result.settings).toMatchObject({
       width: 1080,
       height: 1920,
-      frameRate: 30,
+      frameRate: 50,
     });
     expect(result).toMatchObject({
       wasAdjusted: true,
       resolutionAdjusted: true,
-      frameRateAdjusted: true,
+      frameRateAdjusted: false,
     });
+  });
+
+  it("keeps 60 fps on long exports and caps higher rates at 60", () => {
+    const at60 = resolveWebCodecsExportLimits({ ...DEFAULT_VIDEO_SETTINGS, width: 1920, height: 1080, frameRate: 60 }, 600);
+    expect(at60.settings.frameRate).toBe(60);
+    expect(at60.wasAdjusted).toBe(false);
+    const at120 = resolveWebCodecsExportLimits({ ...DEFAULT_VIDEO_SETTINGS, width: 1920, height: 1080, frameRate: 120 }, 600);
+    expect(at120.settings.frameRate).toBe(60);
+    expect(at120.frameRateAdjusted).toBe(true);
+  });
+
+  it("keeps 120 fps on short exports", () => {
+    const result = resolveWebCodecsExportLimits({ ...DEFAULT_VIDEO_SETTINGS, width: 1920, height: 1080, frameRate: 120 }, 60);
+    expect(result.settings.frameRate).toBe(120);
+    expect(result.wasAdjusted).toBe(false);
   });
 
   it("preserves a project-sized long portrait export", () => {

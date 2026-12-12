@@ -30,7 +30,8 @@ import { useUIStore } from "../../stores/ui-store";
 import { useTimelineStore } from "../../stores/timeline-store";
 import { isPremiereProjectFile, openTimelineFileForImport } from "../../services/timeline-interchange";
 import { isCaptionFileName } from "../../services/caption-file-names";
-import { MEDIA_COLUMNS, RAW_FILE_ACCEPT, groupCinemaDng, interpretedDisplaySize, type MediaItem } from "@openreel/core";
+import { MEDIA_COLUMNS, RAW_FILE_ACCEPT, effectiveFrameRate, groupCinemaDng, interpretedDisplaySize, type MediaItem } from "@openreel/core";
+import { matchEditingFrameRate } from "./editing-frame-rate";
 import { enqueueImportBatch, takeNextImportBatch, type PendingImportBatch } from "../../services/import-batch-queue";
 import { importCinemaDngSequence, looksLikeCinemaDngFrame } from "../../services/cinemadng-sequence";
 import { AspectRatioMatchDialog } from "./dialogs/AspectRatioMatchDialog";
@@ -785,6 +786,7 @@ export const AssetsPanel: React.FC = () => {
   const [aspectRatioDialogData, setAspectRatioDialogData] = useState<{
     videoWidth: number;
     videoHeight: number;
+    videoFrameRate: number | null;
     itemToAdd: MediaItem;
   } | null>(null);
   const [generatingBackground, setGeneratingBackground] = useState<
@@ -1194,6 +1196,8 @@ export const AssetsPanel: React.FC = () => {
     await updateSettings({
       width: aspectRatioDialogData.videoWidth,
       height: aspectRatioDialogData.videoHeight,
+      // AllExtended: match the frame rate too, so 60/120 fps footage is not played and exported at 30.
+      ...(aspectRatioDialogData.videoFrameRate ? { frameRate: aspectRatioDialogData.videoFrameRate } : {}),
     }, {
       scaleGraphics: scaleGraphicsOnMatch,
     });
@@ -1230,17 +1234,23 @@ export const AssetsPanel: React.FC = () => {
         const { width: videoWidth, height: videoHeight } = interpretedDisplaySize(item);
         const projectWidth = currentProject.settings.width;
         const projectHeight = currentProject.settings.height;
+        const videoFrameRate = matchEditingFrameRate(effectiveFrameRate(item));
 
         if (videoWidth !== projectWidth || videoHeight !== projectHeight) {
-          setAspectRatioDialogData({ videoWidth, videoHeight, itemToAdd: item });
+          setAspectRatioDialogData({ videoWidth, videoHeight, videoFrameRate, itemToAdd: item });
           setShowAspectRatioDialog(true);
           return;
+        }
+        // AllExtended: same size, different frame rate. The first clip on an empty timeline sets the project's rate.
+        if (videoFrameRate && Math.abs(videoFrameRate - currentProject.settings.frameRate) > 0.01) {
+          await updateSettings({ frameRate: videoFrameRate });
+          toast.success(translateNow("Project set to {fps} fps to match your video", { fps: String(videoFrameRate) }));
         }
       }
 
       await addMediaToTimeline(item);
     },
-    [addMediaToTimeline],
+    [addMediaToTimeline, updateSettings],
   );
 
   const triggerFileInput = useCallback(() => {
@@ -1628,6 +1638,8 @@ export const AssetsPanel: React.FC = () => {
           videoHeight={aspectRatioDialogData.videoHeight}
           currentWidth={projectWidth}
           currentHeight={projectHeight}
+          videoFrameRate={aspectRatioDialogData.videoFrameRate}
+          currentFrameRate={useProjectStore.getState().project.settings.frameRate}
           hasGraphics={hasFrameGraphics}
           scaleGraphics={scaleGraphicsOnMatch}
           onScaleGraphicsChange={setScaleGraphicsOnMatch}

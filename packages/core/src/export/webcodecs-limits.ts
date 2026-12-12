@@ -1,5 +1,8 @@
 import type { VideoExportSettings } from "./types";
 
+/** Highest frame rate kept for exports longer than two minutes. */
+export const LONG_VIDEO_MAX_FRAME_RATE = 60;
+
 interface WebCodecsExportAdjustment {
   settings: VideoExportSettings;
   wasAdjusted: boolean;
@@ -34,8 +37,10 @@ export function resolveWebCodecsExportLimits(
 
   const width = Math.max(2, Math.round((settings.width * scale) / 2) * 2);
   const height = Math.max(2, Math.round((settings.height * scale) / 2) * 2);
+  // AllExtended: long exports keep up to 60 fps (was 30). The output streams to disk in chunks, so the frame rate
+  // changes encode time, not memory; the resolution limit above is what keeps long exports within memory.
   const frameRate =
-    isLongVideo && settings.frameRate > 30 ? 30 : settings.frameRate;
+    isLongVideo && settings.frameRate > LONG_VIDEO_MAX_FRAME_RATE ? LONG_VIDEO_MAX_FRAME_RATE : settings.frameRate;
   const resolutionAdjusted =
     width !== settings.width || height !== settings.height;
   const frameRateAdjusted = frameRate !== settings.frameRate;

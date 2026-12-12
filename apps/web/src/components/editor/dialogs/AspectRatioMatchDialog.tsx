@@ -12,6 +12,9 @@ interface AspectRatioMatchDialogProps {
   videoHeight: number;
   currentWidth: number;
   currentHeight: number;
+  /** AllExtended: the video's frame rate (Match Video adopts it) and the project's. */
+  videoFrameRate?: number | null;
+  currentFrameRate?: number;
   /** The sequence has text, shape, SVG or template graphics that can follow the new frame. */
   hasGraphics?: boolean;
   scaleGraphics?: boolean;
@@ -26,6 +29,8 @@ export const AspectRatioMatchDialog: React.FC<AspectRatioMatchDialogProps> = ({
   videoHeight,
   currentWidth,
   currentHeight,
+  videoFrameRate,
+  currentFrameRate,
   hasGraphics = false,
   scaleGraphics = true,
   onScaleGraphicsChange,
@@ -58,15 +63,17 @@ export const AspectRatioMatchDialog: React.FC<AspectRatioMatchDialogProps> = ({
                 <span className="text-[12px] leading-5 text-fg-2 font-normal block mb-1">{t("Video Dimensions")}</span>
                 <span className="text-[12px] leading-4 text-fg-2 font-bold block">{videoWidth} x {videoHeight}</span>
                 <span className="text-[12px] leading-5 text-fg-2 font-normal block mt-0.5">{t("Aspect Ratio:")} {videoAspect}</span>
+                {videoFrameRate ? <span className="text-[12px] leading-5 text-fg-2 font-normal block">{videoFrameRate} fps</span> : null}
               </Card>
               <Card className="min-w-0 rounded-[7px] shadow-none bg-bg-1 text-fg p-3 border border-border/50">
                 <span className="text-[12px] leading-5 text-fg-2 font-normal block mb-1">{t("Current Project")}</span>
                 <span className="text-[12px] leading-4 text-fg-2 font-bold block">{currentWidth} x {currentHeight}</span>
                 <span className="text-[12px] leading-5 text-fg-2 font-normal block mt-0.5">{t("Aspect Ratio:")} {currentAspect}</span>
+                {currentFrameRate ? <span className="text-[12px] leading-5 text-fg-2 font-normal block">{currentFrameRate} fps</span> : null}
               </Card>
             </div>
             <p className="text-[12px] leading-5 text-fg-2 font-normal">
-              {t("Match the project dimensions to this video for a clean fit, or keep the current canvas. Your video will be placed at its original size so you can resize it freely.")}
+              {t("Match the project size and frame rate to this video for a clean fit, or keep the current canvas. Your video will be placed at its original size so you can resize it freely.")}
             </p>
             {hasGraphics && onScaleGraphicsChange && (
               <label className="flex cursor-pointer items-start gap-2 rounded-[7px] bg-bg-2 p-3 text-[12px] leading-4 text-fg-2">

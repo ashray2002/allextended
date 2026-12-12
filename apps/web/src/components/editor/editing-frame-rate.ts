@@ -10,9 +10,29 @@ export const EDITING_FRAME_RATE_OPTIONS: ReadonlyArray<{
   { value: 29.97, label: "29.97 fps" },
   { value: 30, label: "30 fps" },
   { value: 50, label: "50 fps" },
+  { value: 48, label: "48 fps" },
   { value: 59.94, label: "59.94 fps" },
   { value: 60, label: "60 fps" },
+  { value: 90, label: "90 fps" },
+  { value: 100, label: "100 fps" },
+  { value: 119.88, label: "119.88 fps" },
+  { value: 120, label: "120 fps" },
 ];
+
+/**
+ * AllExtended: a video's measured frame rate as a project frame rate. Phones record variable rates such as 59.97 or
+ * 60.02, so a rate within 1% of a standard one snaps to it; anything else keeps two decimals. Up to 240 fps.
+ */
+export function matchEditingFrameRate(sourceFrameRate: number | undefined): number | null {
+  if (!sourceFrameRate || !Number.isFinite(sourceFrameRate) || sourceFrameRate < 1) return null;
+  const rate = Math.min(240, sourceFrameRate);
+  let best: number | null = null;
+  for (const option of EDITING_FRAME_RATE_OPTIONS) {
+    const diff = Math.abs(option.value - rate) / option.value;
+    if (diff <= 0.01 && (best === null || Math.abs(option.value - rate) < Math.abs(best - rate))) best = option.value;
+  }
+  return best ?? Math.round(rate * 100) / 100;
+}
 
 export function normalizeEditingFrameRate(frameRate: number): number {
   if (!Number.isFinite(frameRate) || frameRate <= 0) {
