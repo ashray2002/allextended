@@ -40,34 +40,54 @@ export async function decodeAudioBufferStreaming(
     if (track.numberOfChannels < 1 || track.numberOfChannels > maxChannels) return { status: "unsupported" };
     if (!(await track.canDecode())) return { status: "unsupported" };
 
-    const sampleRate = track.sampleRate;
     const duration = await track.computeDuration();
     if (!(duration > 0) || duration > MAX_STREAMING_DURATION_S) return { status: "unsupported" };
     const channels = track.numberOfChannels;
-    const length = Math.ceil(duration * sampleRate);
-    const out = audioContext.createBuffer(channels, length, sampleRate);
+
+    // AllExtended: the buffer's rate comes from the DECODED audio, not the container header. HE-AAC (mp4a.40.5,
+    // common in Instagram and YouTube downloads) declares its half-rate core (24 kHz) in the header while the
+    // decoder outputs 48 kHz with 2048-frame chunks. Trusting the header placed each 2048-frame chunk 1024 frames
+    // after the last, so every chunk overwrote half of the previous one: a choppy, crackling voice.
+    let sampleRate = 0;
+    let length = 0;
+    let out: AudioBuffer | null = null;
+    let channelData: Float32Array[] = [];
 
     // AudioSamples (WebCodecs AudioData) are copied straight into the output channels and closed at once.
     // The previous AudioBufferSink route allocated one AudioBuffer per decoded packet that only the garbage
     // collector could free: a 10-minute track piled up a second full copy (230 MB for stereo 48 kHz) of
     // garbage on top of the output buffer, and four tracks decoding in a row peaked at several GB
     // (memory-infra: partition_alloc/array_buffer 1.3 GB for three 10-minute tracks).
-    const channelData = Array.from({ length: channels }, (_, c) => out.getChannelData(c));
     let written = 0;
     const sink = new AudioSampleSink(track);
     for await (const sample of sink.samples()) {
       try {
-        const offset = Math.max(0, Math.round(sample.timestamp * sampleRate));
-        if (offset >= length) break;
-        const frames = Math.min(sample.numberOfFrames, length - offset);
+        const rate = (sample as { sampleRate?: number }).sampleRate || track.sampleRate;
+        if (!out) {
+          sampleRate = rate;
+          if (!(sampleRate > 0)) return { status: "unsupported" };
+          length = Math.ceil(duration * sampleRate);
+          out = audioContext.createBuffer(channels, length, sampleRate);
+          const buffer = out;
+          channelData = Array.from({ length: channels }, (_, c) => buffer.getChannelData(c));
+        } else if (rate !== sampleRate) {
+          // The rate changed mid-stream: let the ffmpeg route decode it instead of guessing.
+          return { status: "unsupported" };
+        }
+        const start = Math.round(sample.timestamp * sampleRate);
+        // Encoder priming frames carry negative timestamps: keep only the part at or after 0.
+        const skip = Math.max(0, -start);
+        const offset = Math.max(0, start);
+        if (offset >= length || skip >= sample.numberOfFrames) continue;
+        const frames = Math.min(sample.numberOfFrames - skip, length - offset);
         for (let c = 0; c < channels; c++) {
           const plane = Math.min(c, sample.numberOfChannels - 1);
-          if (frames === sample.numberOfFrames) {
+          if (skip === 0 && frames === sample.numberOfFrames) {
             sample.copyTo(channelData[c].subarray(offset, offset + frames), { planeIndex: plane, format: "f32-planar" });
           } else {
             const tmp = new Float32Array(sample.numberOfFrames);
             sample.copyTo(tmp, { planeIndex: plane, format: "f32-planar" });
-            channelData[c].set(tmp.subarray(0, frames), offset);
+            channelData[c].set(tmp.subarray(skip, skip + frames), offset);
           }
         }
         written = Math.max(written, offset + frames);
@@ -75,7 +95,7 @@ export async function decodeAudioBufferStreaming(
         sample.close();
       }
     }
-    if (written === 0) return { status: "unsupported" };
+    if (!out || written === 0) return { status: "unsupported" };
     return { status: "ok", buffer: out };
   } catch {
     return { status: "unsupported" };
