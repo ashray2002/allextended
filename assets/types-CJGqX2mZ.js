@@ -1,0 +1,1 @@
+const i=["normal","multiply","screen","overlay","darken","lighten","color-dodge","color-burn","hard-light","soft-light","difference","exclusion","hue","saturation","color","luminosity","add","linear-dodge","linear-burn","darker-color","lighter-color","linear-light","vivid-light","pin-light","hard-mix","subtract","divide","dissolve"];export{i as B};

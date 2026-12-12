@@ -1,0 +1,1 @@
+const n=.85,t={shadows:!0,shadowMapSize:2048,environment:!0,postProcessing:!0,bloomStrength:.34,ambientOcclusion:!0,depthOfField:!0,dofAperture:.0016,antialiasSamples:4,toneMapping:"agx",exposure:1,softLighting:!0,environmentIntensity:.85};function o(e){return{...t,...e??{}}}export{t as D,n as a,o as m};
