@@ -15,7 +15,7 @@ type Json = Record<string, unknown>;
 interface ToolDef { name: string; title?: string; description: string; inputSchema: Json; annotations?: Json; _meta?: Json }
 interface ToolResult { ok: boolean; summary: string; data?: unknown; error?: { code: string; message: string; hint?: string }; image?: { dataUrl: string; mimeType?: string } }
 
-const SERVER_INFO = { name: "allextended", title: "AllExtended video editor", version: "1.0.0" };
+const SERVER_INFO = { name: "allextended", title: "AllExtended video editor", version: "1.1.0" };
 const SUPPORTED = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const RECEIVE_TIMEOUT_MS = 8_000;
 const CALL_TIMEOUT_MS = 135_000;
@@ -78,6 +78,47 @@ const LOCAL_TOOLS: ToolDef[] = [
   },
 ];
 
+const VISION_TOOLS: ToolDef[] = [
+  {
+    name: "view_media",
+    title: "Look at a clip's footage",
+    description:
+      "See the footage: returns one image, a grid of frames from an imported video (or the image itself), each labelled with its time in the file. " +
+      "Use it before choosing moments to cut, to find the best shots, faces, action, blur or dead air. Default 12 frames over the whole file; " +
+      "pass start/end (file seconds) to look closer at a part, and count (1 to 24). count 1 gives one large frame for detail.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        mediaId: { type: "string", description: "Media id from list_media." },
+        clipId: { type: "string", description: "Or a timeline clip id from list_clips (shows that clip's source file)." },
+        start: { type: "number", minimum: 0, description: "File time in seconds. Default 0." },
+        end: { type: "number", minimum: 0, description: "File time in seconds. Default the end." },
+        count: { type: "number", minimum: 1, maximum: 24, description: "Frames to show. Default 12." },
+      },
+      additionalProperties: false,
+    },
+    annotations: { title: "View media", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "view_timeline",
+    title: "Look at the edit",
+    description:
+      "See the edit as the viewer will: returns one image, a grid of rendered frames of the timeline (colour, text, captions and effects included), " +
+      "each labelled with its timeline time. Use it after editing to check framing, text placement, captions and pacing. " +
+      "Default 12 frames over the whole edit; pass start/end (timeline seconds) and count (1 to 24).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        start: { type: "number", minimum: 0 },
+        end: { type: "number", minimum: 0 },
+        count: { type: "number", minimum: 1, maximum: 24 },
+      },
+      additionalProperties: false,
+    },
+    annotations: { title: "View timeline", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+];
+
 const HELPER_TOOLS: ToolDef[] = [
   {
     name: "find_editor_tools",
@@ -113,14 +154,15 @@ const HELPER_TOOLS: ToolDef[] = [
   },
 ];
 
-const LOCAL_NAMES = new Set(LOCAL_TOOLS.map((t) => t.name));
-const listed = (): ToolDef[] => [...DIRECT, ...LOCAL_TOOLS, ...HELPER_TOOLS];
+const LOCAL_NAMES = new Set([...LOCAL_TOOLS, ...VISION_TOOLS].map((t) => t.name));
+const listed = (): ToolDef[] => [...VISION_TOOLS, ...DIRECT, ...LOCAL_TOOLS, ...HELPER_TOOLS];
 
 const INSTRUCTIONS = [
   "AllExtended is a browser video editor for Hindi, English and Hinglish. These tools edit the project open in the user's AllExtended tab, live, as they watch.",
   "",
   "Typical workflow:",
-  "1. get_editor_state, then list_clips / list_tracks to see what is on the timeline. Media is added by the user in the editor (or import_media_from_url).",
+  "1. get_editor_state, then list_media / list_clips / list_tracks to see what is in the project. Media is added by the user in the editor (or import_media_from_url).",
+  "   You can SEE the footage: view_media shows labelled frames of any imported video, so look before you choose moments (never pick blind, e.g. 'the middle of each clip'). view_timeline shows the finished edit; check it after editing.",
   "2. Spoken-word edits: generate_captions makes captions from the speech; get_caption_transcript reads words with times; remove_filler_words and remove_pauses clean up (pass preview:true first to list what would go); transcript_cut_range cuts by time.",
   "3. Hinglish: after generate_captions, make_hinglish_captions turns Devanagari captions into Roman Hinglish.",
   "4. Everything else (colour, keyframes, audio repair, motion graphics, exports): find_editor_tools, then run_editor_tool.",
@@ -205,6 +247,23 @@ async function relay(room: string, request: Json, timeoutMs: number): Promise<To
   const response = new Promise<Json>((r) => (onResponse = r));
   ch.on("broadcast", { event: "received" }, ({ payload }) => { if (payload?.callId === callId) onReceived(); });
   ch.on("broadcast", { event: "response" }, ({ payload }) => { if (payload?.callId === callId) onResponse(payload as Json); });
+  // Large replies (frame sheets) arrive as numbered pieces of one JSON text.
+  const parts: string[] = [];
+  let partsSeen = 0;
+  ch.on("broadcast", { event: "response_chunk" }, ({ payload }) => {
+    if (payload?.callId !== callId || typeof payload.part !== "string") return;
+    const index = Number(payload.index), total = Number(payload.total);
+    if (!(index >= 0 && index < total && total <= 64) || parts[index] !== undefined) return;
+    parts[index] = payload.part;
+    partsSeen += 1;
+    if (partsSeen === total) {
+      try {
+        onResponse(JSON.parse(parts.join("")) as Json);
+      } catch {
+        onResponse({ ok: false, error: "The editor's reply arrived damaged. Retry." });
+      }
+    }
+  });
   const timer = (ms: number) => new Promise<"timeout">((r) => setTimeout(() => r("timeout"), ms));
   try {
     const joined = await Promise.race([

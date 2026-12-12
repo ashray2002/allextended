@@ -207,3 +207,35 @@ export function pinReferenceToPlayhead(): void {
     refTime: useTimelineStore.getState().playheadPosition,
   });
 }
+
+/**
+ * AllExtended: render several Program frames (graded, effects and text included) for Claude's view_timeline tool.
+ * Pauses playback, renders each time in turn on the shared Program canvas, then puts the playhead frame back.
+ * A time that could not be rendered comes back as null.
+ */
+export function captureProgramFrames(times: readonly number[]): Promise<Array<ImageBitmap | null>> {
+  return enqueue(async () => {
+    const control = getProgramFrameControl();
+    if (!control) return times.map(() => null);
+    if (isPlaying()) useTimelineStore.getState().pause();
+    const store = useColorMonitorStore.getState();
+    store.setCaptureBusy(true);
+    const frames: Array<ImageBitmap | null> = [];
+    try {
+      for (const time of times) {
+        try {
+          // scrubbing:true lets a frame away from the playhead commit to the canvas (see ProgramFrameControl).
+          await control.renderAt(time, { scrubbing: true });
+          await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+          frames.push(await snapshotProgramCanvas());
+        } catch {
+          frames.push(null);
+        }
+      }
+    } finally {
+      await control.renderAt(useTimelineStore.getState().playheadPosition, { scrubbing: false }).catch(() => undefined);
+      useColorMonitorStore.getState().setCaptureBusy(false);
+    }
+    return frames;
+  });
+}

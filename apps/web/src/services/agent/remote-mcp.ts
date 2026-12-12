@@ -19,8 +19,9 @@ export const MCP_FUNCTION = "allextended-mcp";
 
 const ROOM_STORAGE_KEY = "allextended.claudeRoom";
 const ROOM_URL_PARAM = "claude";
-/** Supabase Realtime drops larger messages; leave headroom for the envelope. */
-const MAX_REPLY_BYTES = 200_000;
+/** Largest whole reply (an image sheet included). Sent in pieces: Supabase Realtime drops messages over ~256 KB. */
+const MAX_REPLY_BYTES = 1_600_000;
+const CHUNK_CHARS = 180_000;
 
 export type RemoteMcpStatus = "off" | "connecting" | "ready" | "error";
 
@@ -175,6 +176,10 @@ async function fitReply(reply: RelayReply): Promise<RelayReply> {
 
 /** AllExtended-only tools that live in the web app rather than the shared agent registry. */
 async function runLocalTool(name: string, args: Record<string, unknown>): Promise<RelayReply | null> {
+  if (name === "view_media" || name === "view_timeline") {
+    const vision = await import("./remote-vision");
+    return { ok: true, result: name === "view_media" ? await vision.viewMediaTool(args) : await vision.viewTimelineTool(args) };
+  }
   if (name === "generate_captions") {
     const { generateCaptionsTool } = await import("./remote-caption-job");
     return { ok: true, result: await generateCaptionsTool(args) };
@@ -238,7 +243,21 @@ async function join(room: string): Promise<void> {
         reply = { ok: false, error: error instanceof Error ? error.message : String(error) };
       }
       reply = await fitReply(reply);
-      await ch.send({ type: "broadcast", event: "response", payload: { callId: request.callId, ...reply } });
+      const text = JSON.stringify(reply);
+      if (text.length <= CHUNK_CHARS) {
+        await ch.send({ type: "broadcast", event: "response", payload: { callId: request.callId, ...reply } });
+        return;
+      }
+      // Large replies (frame sheets) go in order-tagged pieces; the server joins them.
+      const total = Math.ceil(text.length / CHUNK_CHARS);
+      for (let index = 0; index < total; index++) {
+        await ch.send({
+          type: "broadcast",
+          event: "response_chunk",
+          payload: { callId: request.callId, index, total, part: text.slice(index * CHUNK_CHARS, (index + 1) * CHUNK_CHARS) },
+        });
+        await new Promise((resolve) => setTimeout(resolve, 80));
+      }
     })();
   });
   ch.subscribe((status, err) => {
