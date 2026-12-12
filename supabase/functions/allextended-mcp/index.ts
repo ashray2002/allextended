@@ -15,7 +15,7 @@ type Json = Record<string, unknown>;
 interface ToolDef { name: string; title?: string; description: string; inputSchema: Json; annotations?: Json; _meta?: Json }
 interface ToolResult { ok: boolean; summary: string; data?: unknown; error?: { code: string; message: string; hint?: string }; image?: { dataUrl: string; mimeType?: string } }
 
-const SERVER_INFO = { name: "allextended", title: "AllExtended video editor", version: "1.1.0" };
+const SERVER_INFO = { name: "allextended", title: "AllExtended video editor", version: "1.1.2" };
 const SUPPORTED = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const RECEIVE_TIMEOUT_MS = 8_000;
 const CALL_TIMEOUT_MS = 135_000;
@@ -166,6 +166,7 @@ const INSTRUCTIONS = [
   "2. Spoken-word edits: generate_captions makes captions from the speech; get_caption_transcript reads words with times; remove_filler_words and remove_pauses clean up (pass preview:true first to list what would go); transcript_cut_range cuts by time.",
   "3. Hinglish: after generate_captions, make_hinglish_captions turns Devanagari captions into Roman Hinglish.",
   "4. Everything else (colour, keyframes, audio repair, motion graphics, exports): find_editor_tools, then run_editor_tool.",
+  "If view_media or view_timeline is missing from your tool list (an older cached list), call them through run_editor_tool with the same arguments.",
   "",
   "Every edit can be undone in the editor (Cmd/Ctrl+Z). Times are in seconds.",
   "If a call fails with NO_EDITOR, the AllExtended tab is closed or offline: ask the user to open it (the same browser, or the paired link) and retry.",
@@ -286,17 +287,40 @@ async function relay(room: string, request: Json, timeoutMs: number): Promise<To
   }
 }
 
+const STOP_WORDS = new Set(["a", "an", "the", "of", "to", "in", "on", "for", "and", "or", "my", "me", "it", "is", "at", "by", "with", "from", "this", "that", "i", "can", "how", "do"]);
+/** Extra search words for the AllExtended tools (what people ask for, in their words). */
+const SEARCH_WORDS: Record<string, string> = {
+  view_media: "see look watch view footage raw clip frame thumbnail screenshot picture image video preview inspect pull grab show",
+  view_timeline: "see look watch view edit edited timeline result output reel frame screenshot picture image preview check review render show",
+  generate_captions: "captions subtitles transcribe transcript speech whisper hindi english hinglish auto",
+  make_hinglish_captions: "hinglish roman transliterate captions subtitles hindi",
+};
+
+function words(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const raw of text.toLowerCase().split(/[^a-z0-9]+/)) {
+    if (!raw) continue;
+    out.add(raw);
+    if (raw.length > 3 && raw.endsWith("s")) out.add(raw.slice(0, -1));
+  }
+  return out;
+}
+
 function findTools(query: string, limit: number): ToolResult {
-  const words = query.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1);
-  if (words.length === 0) return err("INVALID_PARAMS", "Give a few words describing the task.");
-  const scored = CATALOG.map((t) => {
-    const name = t.name.toLowerCase().replace(/_/g, " ");
-    const desc = `${t.title ?? ""} ${t.description}`.toLowerCase();
+  const asked = [...words(query)].filter((w) => w.length > 1 && !STOP_WORDS.has(w));
+  if (asked.length === 0) return err("INVALID_PARAMS", "Give a few words describing the task.");
+  // The AllExtended tools (seeing footage, captions, Hinglish) are searched too, so a client holding an older tool
+  // list can still find them and run them with run_editor_tool. Whole words only: "frames" must not match "keyframes".
+  const scored = [...VISION_TOOLS, ...LOCAL_TOOLS, ...CATALOG].map((t) => {
+    const nameWords = words(t.name.replace(/_/g, " "));
+    const descWords = words(`${t.title ?? ""} ${t.description}`);
+    const askWords = words(SEARCH_WORDS[t.name] ?? "");
     let score = 0;
-    for (const w of words) {
-      if (name.includes(w)) score += 3;
-      if (desc.includes(w)) score += 1;
+    for (const w of asked) {
+      if (nameWords.has(w) || askWords.has(w)) score += 3;
+      if (descWords.has(w)) score += 1;
     }
+    if (score > 0 && LOCAL_NAMES.has(t.name)) score += 1;
     return { t, score };
   }).filter((s) => s.score > 0).sort((a, b) => b.score - a.score).slice(0, limit);
   return {
