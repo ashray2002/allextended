@@ -93,6 +93,10 @@ function App() {
   const handledNewKey = useRef<string | null>(null);
   const newRequestId = useRef(0);
   const mounted = useRef(true);
+  // AllExtended: rejoin the Claude (MCP) connection this browser set up, or the one in a paired link.
+  useEffect(() => {
+    void import("./services/agent/remote-mcp").then((m) => m.startRemoteMcpIfConfigured());
+  }, []);
   useEffect(() => {
     mounted.current = true;
     return () => {
