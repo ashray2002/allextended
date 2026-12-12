@@ -192,3 +192,22 @@ describe("Toggle Proxies and persisted proxies", () => {
   });
 });
 
+
+describe("AllExtended: isActiveProxy", () => {
+  it("is true only for the enabled, ready proxy blob of that media", () => {
+    const cache = new PreviewProxyCache({ loadOriginal: async () => new Blob([]), generate: async () => new Blob([]) });
+    const proxy = new Blob(["p"], { type: "video/mp4" });
+    const original = new Blob(["o"], { type: "video/mp4" });
+    cache.store.setState({
+      projectId: "p1",
+      proxiesOn: true,
+      revision: 0,
+      entries: { m1: { status: "ready", enabled: true, blob: proxy } as never },
+    } as never);
+    expect(cache.isActiveProxy("m1", proxy)).toBe(true);
+    expect(cache.isActiveProxy("m1", original)).toBe(false);
+    expect(cache.isActiveProxy("m2", proxy)).toBe(false);
+    cache.setEnabled("m1", false);
+    expect(cache.isActiveProxy("m1", proxy)).toBe(false);
+  });
+});

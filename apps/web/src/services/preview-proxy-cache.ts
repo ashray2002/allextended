@@ -169,6 +169,12 @@ export class PreviewProxyCache {
     if (entry?.status === "ready" && entry.enabled !== enabled) this.patch(id, { ...entry, enabled }, true);
   }
 
+  /** True when `blob` is this media's enabled, ready proxy (what the preview is decoding instead of the original). */
+  isActiveProxy(id: string, blob: Blob | null | undefined): boolean {
+    const entry = this.store.getState().entries[id];
+    return Boolean(blob) && entry?.status === "ready" && entry.enabled === true && entry.blob === blob;
+  }
+
   failPlayback(id: string, blob: Blob): void {
     const entry = this.store.getState().entries[id];
     // A late decoder failure cannot disable a replacement proxy.

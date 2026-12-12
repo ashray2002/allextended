@@ -219,6 +219,9 @@ import type {
   SegmentationResult,
 } from "@openreel/core";
 
+/** AllExtended: decoders at or below this estimate (up to ~720p) are cheap enough to open without asking the memory governor. */
+const SMALL_DECODER_BYTES = 64 * 1024 * 1024;
+
 // Immersive video UI: loaded the first time the VR view is switched on or the VR Properties dialog is opened.
 const VrMonitorOverlay = React.lazy(() => import("./preview/VrMonitorOverlay").then((m) => ({ default: m.VrMonitorOverlay })));
 const VrPropertiesDialog = React.lazy(() => import("./VrPropertiesDialog").then((m) => ({ default: m.VrPropertiesDialog })));
@@ -5677,12 +5680,16 @@ export const Preview: React.FC = () => {
         // budget (soak: 0.85-1.1 GB each): fall back to the proxy path instead of opening it.
         const decoderBytes = estimateDecoderBytes(videoTrack.displayWidth, videoTrack.displayHeight);
         const governor = getMemoryGovernor();
-        if (admitDecoder(decoderRefusalsRef.current, governor, clip.mediaId, decoderBytes) === "refused") {
+        // AllExtended: a proxy is the cheap fallback, so the memory limit never takes it away. Small decoders (a
+        // 720p proxy is ~35 MB against ~1 GB for 4K) skip the admission check, and a refusal never disables a
+        // proxy: disabling it sent the clip back to its 4K original, which needs MORE memory, and one cut after
+        // another every proxy in a 4K project ended up off (dropped frames at every cut).
+        const isProxy = previewProxyCache.isActiveProxy(clip.mediaId, mediaItem.blob);
+        const smallDecoder = decoderBytes <= SMALL_DECODER_BYTES;
+        if (!smallDecoder && admitDecoder(decoderRefusalsRef.current, governor, clip.mediaId, decoderBytes) === "refused") {
           input[Symbol.dispose]?.();
-          if (isActive) {
-            // Falls back from an enabled proxy to the original (a no-op for an original). An original has no
-            // cheaper source, so the layer is left out of the frame and the monitor says why.
-            failProxyPlayback(clip.mediaId, mediaItem.blob);
+          if (isActive && !isProxy) {
+            // An original has no cheaper source, so the layer is left out of the frame and the monitor says why.
             setDecoderFallback(requestProxyFallback(proxyRequestedRef.current, clip.mediaId, { proxiesOn, queue: (ids) => queueProxies(ids) }));
             setDecoderLimitHit(true);
           }
