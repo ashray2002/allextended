@@ -172,7 +172,9 @@ class RenderCacheService {
         useTimelineStore.getState().playbackState === "playing" ||
         useTimelineStore.getState().isScrubbing ||
         hasOfflineMedia(),
-      isMemoryOk: () => getMemoryGovernor().policy.pressure === "normal",
+      // AllExtended: pause only at critical pressure. A long edit with many clips sits at "elevated" (half the budget)
+      // all the time, which kept background rendering off for exactly the projects that need it.
+      isMemoryOk: () => getMemoryGovernor().policy.pressure !== "critical",
       isPowerOk: () => !(this.battery && !this.battery.charging && this.battery.level <= LOW_BATTERY_LEVEL),
       getPlayhead: () => useTimelineStore.getState().playheadPosition,
       getPendingRanges: () => this.pendingEffectRanges(),
@@ -241,13 +243,28 @@ class RenderCacheService {
     const cache = this.cache;
     if (!cache) return [];
     const project = useProjectStore.getState().getFullProject();
-    const snapshot = cache.getSnapshot();
-    // Never evict earlier frames to make room: stop once the cache cannot take another chunk.
-    if (!hasIdleCacheRoom(snapshot, project.settings.frameRate)) return [];
-    const segments = buildRenderStatusSegments(project, {
+    let snapshot = cache.getSnapshot();
+    let segments = buildRenderStatusSegments(project, {
       cachedRuns: snapshot.cachedRuns,
       measuredMs: (range) => this.stats.mean(range),
     });
+    // Never evict frames the edit can use to make room: stop once the cache cannot take another chunk.
+    // AllExtended: but first drop frames it can't use: frames past the end of the edit (left behind when it got
+    // shorter) and frames of plain footage that plays smoothly without a render (a full Render In to Out stores
+    // those too). Without this a full cache stopped background rendering for good.
+    if (!hasIdleCacheRoom(snapshot, project.settings.frameRate)) {
+      // Classify without the cache: a rendered stretch of plain media shows as "cached", not "none".
+      const needs = buildRenderStatusSegments(project, { cachedRuns: [], measuredMs: () => undefined });
+      const waste = wastedCacheRanges(needs, project.settings.frameRate);
+      if (waste.length > 0 && cache.invalidateRanges(waste).length > 0) {
+        snapshot = cache.getSnapshot();
+        segments = buildRenderStatusSegments(project, {
+          cachedRuns: snapshot.cachedRuns,
+          measuredMs: (range) => this.stats.mean(range),
+        });
+      }
+      if (!hasIdleCacheRoom(snapshot, project.settings.frameRate)) return [];
+    }
     const minLength = 1 / Math.max(1, project.settings.frameRate);
     return segments
       .filter((s) => (s.level === "light" || s.level === "heavy") && s.end - s.start >= minLength)
@@ -729,6 +746,25 @@ class RenderCacheService {
     this.cacheKey = "";
     this.started = false;
   }
+}
+
+/**
+ * AllExtended: timeline ranges whose cached frames the edit cannot use: stretches of plain media (render level
+ * "none", which play smoothly without a render) and everything past the end of the edit.
+ */
+export function wastedCacheRanges(
+  segments: ReadonlyArray<{ start: number; end: number; level: string }>,
+  frameRate: number,
+): RenderTimeRange[] {
+  const out: RenderTimeRange[] = [];
+  let end = 0;
+  for (const s of segments) {
+    end = Math.max(end, s.end);
+    if (s.level === "none" && s.end > s.start) out.push({ start: s.start, end: s.end });
+  }
+  // Far past any edit: one frame after the end to 24 hours.
+  out.push({ start: end + 1 / Math.max(1, frameRate), end: 24 * 3600 });
+  return out;
 }
 
 export const renderCacheService = new RenderCacheService();
